@@ -281,8 +281,10 @@ screenshots and the log are the record. Each time AppWalk writes `transcript.csv
 differ from the last time, a `files_written` row at the end of the chain holds their SHA-256 and size,
 AppWalk's version, what wrote them, and the SHA-256 of `transcript.py` and of the profile. The rows of
 earlier versions stay in the chain, so a transcript written again can be seen, although the earlier
-file itself is gone. Exports of AppWalk 0.3.0 and earlier have no such row until their transcript is
-written again.
+file itself is gone. Before AppWalk writes over one of these files, or the export check's, that no row
+has the hash of (one an earlier AppWalk wrote, or one changed since), it chains that file as found: the
+row says AppWalk found it, not what wrote it. Exports of AppWalk 0.3.0 and earlier have no such row
+until one of these files is written again.
 
 ### The report
 
