@@ -461,14 +461,18 @@ there are "not walked", not "missing". Times are not compared.
 
 Each line goes in `export_check.csv` and the summary in `export_check.txt`, in the export's main
 folder, not in the report. Once they are written, a `files_written` row at the end of the chain holds
-their SHA-256 (and that of `export_check_of_transcript_csv.csv`, or that it was removed), so `verify`
-checks them; the latest row hash in the summary is the one before that row. The summary gives AppWalk's version, the SHA-256 of
+their SHA-256, so `verify` checks them; the latest row hash in the summary is the one before that row. The summary gives AppWalk's version, the SHA-256 of
 `transcript.py` and of the profile, where the profile came from, the zip's SHA-256 and the latest row
 hash, because the result depends on the code and the profile, and a taught profile is outside the
 chain. The two files are hashed with LF line endings, as the repository holds them, so the same file
-gives the same hash on Windows, where Git checks it out with CRLF, as on macOS and Linux. The check uses the transcript as this AppWalk builds it now. If `transcript.csv` in the export
-differs, it says so and gives the same counts for the file, in `export_check_of_transcript_csv.csv`
-(a check where they agree removes one an earlier check left). When they agree, that says nothing about what the walk first wrote: `attach` writes `transcript.csv`
+gives the same hash on Windows, where Git checks it out with CRLF, as on macOS and Linux. The check uses the transcript as this AppWalk builds it now, and `walk_line` in
+`export_check.csv` is the number of a line in it. If `transcript.csv` in the export differs, or is
+missing, the check writes `transcript.csv` and `transcript.html` again from that transcript and says
+so, so `walk_line` always points into the `transcript.csv` beside it. Before it writes them, it
+chains the file as found (a `files_written` row with its SHA-256) when no row has that hash yet, so
+the earlier version stays on record although the file is replaced. An
+`export_check_of_transcript_csv.csv` left by a check of AppWalk 0.3.0 or earlier, which gave the
+counts on a file that differed, is removed. When they agree, that says nothing about what the walk first wrote: `attach` writes `transcript.csv`
 again with the AppWalk that runs it.
 
 It exits with 0 when everything agrees, 1 when something differs and 2 when it could not check.
