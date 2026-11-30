@@ -275,7 +275,16 @@ that could not be made and why.
 ## 10. The report and the transcript
 
 Both are reading aids, made from the files of the export, and both can be made again at any time. The
-screenshots and the log are the record.
+screenshots and the log are the record. Each time AppWalk writes `transcript.csv` and `transcript.html`
+(at the end of a walk, after `attach` or any other rows added to an export, with
+`appwalk transcript` or from the profile editor) and they
+differ from the last time, a `files_written` row at the end of the chain holds their SHA-256 and size,
+AppWalk's version, what wrote them, and the SHA-256 of `transcript.py` and of the profile. The rows of
+earlier versions stay in the chain, so a transcript written again can be seen, although the earlier
+file itself is gone. Before AppWalk writes over one of these files, or the export check's, that no row
+has the hash of (one an earlier AppWalk wrote, or one changed since), it chains that file as found: the
+row says AppWalk found it, not what wrote it. Exports of AppWalk 0.3.0 and earlier have no such row
+until one of these files is written again.
 
 ### The report
 
@@ -319,7 +328,8 @@ seen on it. A photo is therefore on the same page as the line that names it.
 The report ends with the export check and what the report does not show. Its own SHA-256 is in
 `report.pdf.sha256` beside it. The report is not in the export's hash chain. The latest row hash, on
 every page, covers every row of the log and, through the hashes in those rows, every screenshot, view
-tree and added file. It does not cover the report, the transcript files, `actions.csv`,
+tree and added file, and the transcript files and export check as AppWalk last wrote them. It does
+not cover the report (which prints that hash, so it cannot be inside the chain), `actions.csv`,
 `text_index.csv` or `manifest.json`.
 
 ### The transcript
@@ -361,6 +371,9 @@ python3 appwalk.py verify <export folder>
 
 It checks that the log file matches the manifest, that the hash chain is intact, that every
 screenshot and view tree matches the hash in its log row, and that there is no file without a row.
+The transcript files and the export check's files are checked against the latest `files_written` row
+that names them. In an export of AppWalk 0.3.0 or earlier, which has no such row, they are listed as
+"no chained row" and do not fail the check.
 
 ### The latest row hash
 
@@ -447,7 +460,9 @@ reaching an end of the list (`--stop-at`, a cap), the export's lines past the fi
 there are "not walked", not "missing". Times are not compared.
 
 Each line goes in `export_check.csv` and the summary in `export_check.txt`, in the export's main
-folder, outside the hash chain and the report. The summary gives AppWalk's version, the SHA-256 of
+folder, not in the report. Once they are written, a `files_written` row at the end of the chain holds
+their SHA-256 (and that of `export_check_of_transcript_csv.csv`, or that it was removed), so `verify`
+checks them; the latest row hash in the summary is the one before that row. The summary gives AppWalk's version, the SHA-256 of
 `transcript.py` and of the profile, where the profile came from, the zip's SHA-256 and the latest row
 hash, because the result depends on the code and the profile, and a taught profile is outside the
 chain. The two files are hashed with LF line endings, as the repository holds them, so the same file

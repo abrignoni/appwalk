@@ -1222,12 +1222,15 @@ def write_export(log, device, package, app_version, summary, args_used):
     }
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2, ensure_ascii=False)
-    # The transcript is made from the files above and can be made again at any time, so it is not in
-    # the chain: the screenshots and view trees are the record, the transcript is a reading aid.
+    # The transcript is made from the files above and can be made again at any time: the screenshots and
+    # view trees are the record, the transcript is a reading aid. Its SHA-256 is chained in a row of its own,
+    # added after the walk's rows, so a transcript written again later can be told from this one.
     try:
-        import transcript
-        _, notes = transcript.write(out)
+        _, notes, _ = write_transcript(out, "walk end", device)
         manifest["transcript_notes"] = notes
+        with open(os.path.join(out, "manifest.json"), encoding="utf-8") as f:
+            on_disk = json.load(f)
+        manifest["files"], manifest["hash_chain"] = on_disk["files"], on_disk["hash_chain"]
     except Exception as e:  # a reading aid must never cost the export
         manifest["transcript_notes"] = [f"transcript not written: {type(e).__name__}: {e}"]
     try:
@@ -1941,15 +1944,32 @@ def attach_file(export, phone_path=None, serial=None, local_path=None, note=None
     log = AppendLog(export, dev or HostClock())
     log.add("system_event", "file_attached", detail)
     log.close()
-    refresh_manifest(export, log.rows, dev)
+    refresh_manifest(export, log.rows, dev, why="attach")
     return detail
 
 
-def refresh_manifest(export, rows, dev=None):
-    """After rows were added: actions.csv, the manifest's file hashes and chain end, then the transcript and
-    report, written again."""
-    with open(os.path.join(export, "manifest.json"), encoding="utf-8") as f:
-        manifest = json.load(f)
+# Files AppWalk writes from an export after the walk, each time it is asked to. Each write that changes one adds
+# a files_written row to the end of the chain with its SHA-256, and verify checks the file against the latest
+# row that names it. report.pdf is not one: it prints the latest row hash, so it cannot be inside that chain.
+WRITTEN_FILES = ("transcript.csv", "transcript.html", "export_check.csv", "export_check.txt",
+                 "export_check_of_transcript_csv.csv")
+
+
+def written_files(rows):
+    """{file: (row, entry)} from the latest files_written row naming each file; entry is None when that row
+    says the file was removed."""
+    latest = {}
+    for r in rows:
+        if r["action"] == "files_written":
+            d = json.loads(r["detail"])
+            for e in d.get("files", []):
+                latest[e["file"]] = (r, e)
+            for name in d.get("removed", []):
+                latest[name] = (r, None)
+    return latest
+
+
+def write_actions_csv(export, rows):
     with open(os.path.join(export, "actions.csv"), "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(CSV_COLUMNS)
@@ -1961,11 +1981,104 @@ def refresh_manifest(export, rows, dev=None):
                         r["kind"], r["action"], r["app_package"], r["app_version"], shot.get("file"), shot.get("sha256"),
                         shot.get("status"), r["detail"], r["elapsed_ms"], r["boot_count"], r["tz_id"], r["tz_offset_min"],
                         r["entry_id"], r["prev_hash"], r["row_hash"]])
+
+
+def write_chain_end(export, manifest, rows):
+    """actions.csv, and in the manifest the hashes of the log and of the files chained in files_written rows,
+    and the chain's end."""
+    write_actions_csv(export, rows)
     ok, _, bad = verify_chain(rows)
     manifest["files"]["actions.jsonl"] = {"sha256": sha256(read_bytes(os.path.join(export, "actions.jsonl"))), "rows": len(rows)}
     manifest["files"]["actions.csv"] = {"sha256": sha256(read_bytes(os.path.join(export, "actions.csv")))}
+    for name, (r, e) in written_files(rows).items():
+        if e is None:
+            manifest["files"].pop(name, None)
+        else:
+            manifest["files"][name] = {"sha256": e["sha256"], "chained_seq": r["seq"]}
     manifest["hash_chain"] = {"rows": len(rows), "last_seq": rows[-1]["seq"], "last_row_hash": rows[-1]["row_hash"],
                               "first_break_seq": bad}
+
+
+def chain_written(export, names, written_by, dev=None, removed=(), profile_folder=None, as_found=False):
+    """After AppWalk wrote files from an export (the transcript, the export check): one files_written row at the
+    end of the chain with each file's SHA-256 and size, AppWalk's version and the SHA-256 of transcript.py and of
+    the profile, then actions.csv and the manifest's chain end. No row when every file is as its latest chained
+    row has it. With as_found, the files are hashed as they are before AppWalk writes them again, and the row
+    says who found them, not who wrote them, which is not recorded. Returns the rows of the log."""
+    with open(os.path.join(export, "actions.jsonl"), encoding="utf-8") as f:
+        rows = [json.loads(x) for x in f if x.strip()]
+    latest = written_files(rows)
+    files = []
+    for name in names:
+        p = os.path.join(export, name)
+        if os.path.exists(p):
+            data = read_bytes(p)
+            files.append({"file": name, "sha256": sha256(data), "bytes": len(data)})
+    gone = [n for n in removed if n in latest and latest[n][1] is not None and not os.path.exists(os.path.join(export, n))]
+    as_chained = lambda e: e["file"] in latest and (latest[e["file"]][1] or {}).get("sha256") == e["sha256"]
+    if as_found:
+        files = [e for e in files if not as_chained(e)]
+    if not gone and all(as_chained(e) for e in files):
+        return rows
+    import check_export
+    import transcript
+    with open(os.path.join(export, "manifest.json"), encoding="utf-8") as f:
+        manifest = json.load(f)
+    if as_found:
+        detail = {"found_by": written_by, "found_with_version": VERSION, "files": files, "removed": [],
+                  "note": "hashed as found, before being written again; what wrote these files is not recorded"}
+        return append_written(export, manifest, detail, dev)
+    t_hash, _ = check_export.transcript_source()
+    profile = transcript.load_profile(manifest["apps_under_test"][0]["package"], profile_folder)
+    detail = {"written_by": written_by, "appwalk_version": VERSION, "files": files, "removed": gone,
+              "transcript_py_sha256_lf": t_hash,
+              "profile": None if not profile else {"file": os.path.basename(profile["_path"]), "from": profile.get("_from"),
+                                                   "sha256_lf": check_export.sha256_text(profile["_path"])}}
+    return append_written(export, manifest, detail, dev)
+
+
+def append_written(export, manifest, detail, dev=None):
+    log = AppendLog(export, dev or HostClock())
+    log.add("system_event", "files_written", detail)
+    log.close()
+    write_chain_end(export, manifest, log.rows)
+    with open(os.path.join(export, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2, ensure_ascii=False)
+    return log.rows
+
+
+def chain_as_found(export, written_by, dev=None):
+    """Before AppWalk writes any of WRITTEN_FILES: those in the export that no row has the hash of (written by
+    AppWalk 0.3.0 or earlier, or changed since) are chained as found, so writing over them loses no hash and
+    leaves no file of an earlier version unchained beside chained ones. Returns the rows of the log."""
+    return chain_written(export, WRITTEN_FILES, written_by, dev, as_found=True)
+
+
+def write_transcript(export, written_by, dev=None, profile_folder=None):
+    """transcript.csv and transcript.html, written again from the export, and chained. Returns (the transcript's
+    lines, its notes, the rows of the log)."""
+    import transcript
+    chain_as_found(export, written_by, dev)
+    lines, notes = transcript.write(export, profile_folder)
+    return lines, notes, chain_written(export, ("transcript.csv", "transcript.html"), written_by, dev,
+                                       profile_folder=profile_folder)
+
+
+def rebuild_report(export):
+    """report.pdf prints the latest row hash and verify's results, so it is made again after a row is added."""
+    try:
+        import report_pdf
+        report_pdf.build(export)
+    except Exception:  # a report not made again must never cost the export
+        pass
+
+
+def refresh_manifest(export, rows, dev=None, why="rows added to the log"):
+    """After rows were added: actions.csv, the manifest's file hashes and chain end, then the transcript (chained
+    when it changed) and the report, written again."""
+    with open(os.path.join(export, "manifest.json"), encoding="utf-8") as f:
+        manifest = json.load(f)
+    write_chain_end(export, manifest, rows)
     manifest["attachments"] = [json.loads(r["detail"]) for r in rows if r["action"] == "file_attached"]
     manifest["screenshots_without_tree"] = [json.loads(r["detail"]) for r in rows if r["action"] == "screenshot_without_tree"]
     found = [json.loads(r["detail"]) for r in rows if r["action"] == "identity_read"]
@@ -1974,16 +2087,12 @@ def refresh_manifest(export, rows, dev=None):
     with open(os.path.join(export, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2, ensure_ascii=False)
     try:
-        import transcript
-        transcript.write(export)
+        write_transcript(export, why, dev)
     except Exception:  # a reading aid must never cost the export
         pass
-    try:
-        import report_pdf
-        report_pdf.build(export)
-    except Exception:  # nor may the report
-        pass
-    return manifest
+    rebuild_report(export)
+    with open(os.path.join(export, "manifest.json"), encoding="utf-8") as f:
+        return json.load(f)   # the transcript's row, if one was added, moved the chain's end
 
 
 def verify_export(folder):
@@ -2029,6 +2138,28 @@ def verify_export(folder):
         res.append(("attached files against chained rows", f"{len(att) - len(bad_att)} of {len(att)} match"
                     + ("" if not bad_att else ": MISMATCH or MISSING " + ", ".join(bad_att)), not bad_att))
         listed |= {("attachments", d["file"]) for d in att}
+    latest = written_files(rows)
+    for name in WRITTEN_FILES:
+        p = os.path.join(folder, name)
+        here = os.path.exists(p)
+        if name in latest:
+            r, e = latest[name]
+            if e is None:
+                if here:
+                    res.append((name, f"present, but its latest chained row (seq {r['seq']}) says it was removed", False))
+            elif not here:
+                res.append((name, f"MISSING (chained in seq {r['seq']})", False))
+            else:
+                good = sha256(read_bytes(p)) == e["sha256"]
+                d = json.loads(r["detail"])
+                how = f"written by {d['written_by']}" if d.get("written_by") else f"as found by {d.get('found_by')}"
+                res.append((name, f"{'match' if good else 'MISMATCH'} with its latest chained row (seq {r['seq']}, {how})", good))
+        elif here:
+            # Exports of AppWalk 0.3.0 and earlier chained none of these files; that is how they were written.
+            if latest:
+                res.append((name, "no chained row, although this export chains such files", False))
+            else:
+                res.append((name, "no chained row (AppWalk 0.3.0 and earlier did not chain it)", True))
     subs = ("screens", "trees") + (("attachments",) if os.path.isdir(os.path.join(folder, "attachments")) else ())
     extra = [(s, f) for s in subs for f in sorted(os.listdir(os.path.join(folder, s))) if (s, f) not in listed]
     res.append(("files with no chained row", "none" if not extra else "EXTRA: " + ", ".join(f"{s}/{f}" for s, f in extra), not extra))
@@ -2293,9 +2424,9 @@ def main(argv=None):
         return 0
 
     if a.cmd == "transcript":
-        import transcript
-        rows, notes = transcript.write(a.export)
+        rows, notes, _ = write_transcript(a.export, "transcript")
         print(f"{len(rows)} lines written to transcript.csv and transcript.html")
+        rebuild_report(a.export)
         for n in notes:
             print("note:", n)
         return 0

@@ -2183,6 +2183,147 @@ EXPORT_CHAT = (
     "1/12/26, 9:07\u202fa.\u202fm. - Beto: Chau\n")
 
 
+class WrittenFilesChainTests(unittest.TestCase):
+    """The transcript and the export check are written from the export, and again later; each write that changes
+    one adds a files_written row with its SHA-256, and verify checks it against the latest (abrignoni/appwalk#65)."""
+
+    def rows(self, out):
+        return [json.loads(x) for x in read(os.path.join(out, "actions.jsonl"), "r").splitlines() if x.strip()]
+
+    def written(self, out):
+        return [json.loads(r["detail"]) for r in self.rows(out) if r["action"] == "files_written"]
+
+    def check(self, out, name):
+        return next((c for c in appwalk.verify_export(out) if c[0] == name), None)
+
+    def another_profile(self, out):
+        """The transcript changes when another profile applies: the export now says it walked WhatsApp."""
+        m = json.load(open(os.path.join(out, "manifest.json"), encoding="utf-8"))
+        m["apps_under_test"][0]["package"] = "com.whatsapp"
+        with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8") as f:
+            json.dump(m, f)
+
+    def test_a_walk_chains_its_transcript_and_verify_checks_it(self):
+        out = run(FakePhone(count=12))[0]
+        rows = self.rows(out)
+        self.assertEqual(rows[-1]["action"], "files_written")
+        d = json.loads(rows[-1]["detail"])
+        self.assertEqual(d["written_by"], "walk end")
+        self.assertEqual(d["appwalk_version"], appwalk.VERSION)
+        self.assertEqual([e["file"] for e in d["files"]], ["transcript.csv", "transcript.html"])
+        self.assertEqual(d["files"][0]["sha256"], appwalk.sha256(read(os.path.join(out, "transcript.csv"))))
+        m = json.load(open(os.path.join(out, "manifest.json"), encoding="utf-8"))
+        self.assertEqual(m["hash_chain"]["last_row_hash"], rows[-1]["row_hash"])
+        self.assertEqual(m["files"]["transcript.csv"], {"sha256": d["files"][0]["sha256"], "chained_seq": rows[-1]["seq"]})
+        self.assertTrue(all(ok for _, _, ok in appwalk.verify_export(out)))
+        self.assertTrue(self.check(out, "transcript.csv")[2])
+        with open(os.path.join(out, "transcript.csv"), "a", encoding="utf-8") as f:
+            f.write("edited by hand\n")
+        name, result, ok = self.check(out, "transcript.csv")
+        self.assertFalse(ok)
+        self.assertIn("MISMATCH", result)
+
+    def test_writing_it_again_adds_a_row_only_when_it_changed(self):
+        out = run(FakePhone(count=12))[0]
+        n = len(self.rows(out))
+        before = appwalk.sha256(read(os.path.join(out, "transcript.csv")))
+        appwalk.write_transcript(out, "transcript")
+        self.assertEqual(len(self.rows(out)), n, "the same transcript again adds no row")
+        # Edited by hand, then written again: the edited file is chained as found before it is replaced.
+        with open(os.path.join(out, "transcript.csv"), "a", encoding="utf-8") as f:
+            f.write("edited by hand\n")
+        edited = appwalk.sha256(read(os.path.join(out, "transcript.csv")))
+        appwalk.write_transcript(out, "transcript")
+        found, again = self.written(out)[-2:]
+        self.assertEqual((found["found_by"], [e["file"] for e in found["files"]], found["files"][0]["sha256"]),
+                         ("transcript", ["transcript.csv"], edited))
+        self.assertNotIn("written_by", found)
+        self.assertEqual(again["files"][0]["sha256"], before)
+        n = len(self.rows(out))
+        self.another_profile(out)
+        appwalk.write_transcript(out, "transcript")
+        rows = self.rows(out)
+        self.assertEqual(len(rows), n + 1)
+        written = [d for d in self.written(out) if d.get("written_by")]
+        self.assertEqual([d["written_by"] for d in written], ["walk end", "transcript", "transcript"])
+        # The earlier version's hash stays in the chain, although the file itself is gone.
+        self.assertEqual(written[0]["files"][0]["sha256"], before)
+        self.assertNotEqual(written[-1]["files"][0]["sha256"], before)
+        self.assertTrue(all(ok for _, _, ok in appwalk.verify_export(out)))
+        self.assertTrue(json.load(open(os.path.join(out, "manifest.json"), encoding="utf-8"))["hash_chain"]["last_row_hash"]
+                        == rows[-1]["row_hash"])
+
+    def old_export(self):
+        """As 0.3.0 wrote it: the transcript beside the log and no files_written row."""
+        out = run(FakePhone(count=12))[0]
+        rows = [r for r in self.rows(out) if r["action"] != "files_written"]
+        write(os.path.join(out, "actions.jsonl"), "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows).encode("utf-8"))
+        m = json.load(open(os.path.join(out, "manifest.json"), encoding="utf-8"))
+        for name in ("transcript.csv", "transcript.html"):
+            m["files"].pop(name)
+        m["files"]["actions.jsonl"]["sha256"] = appwalk.sha256(read(os.path.join(out, "actions.jsonl")))
+        m["hash_chain"]["last_row_hash"] = rows[-1]["row_hash"]
+        with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8") as f:
+            json.dump(m, f)
+        return out
+
+    def test_an_export_of_an_earlier_appwalk_still_verifies(self):
+        out = self.old_export()
+        name, result, ok = self.check(out, "transcript.csv")
+        self.assertTrue(ok)
+        self.assertIn("no chained row", result)
+        self.assertTrue(all(ok for _, _, ok in appwalk.verify_export(out)))
+        # Writing it again, as attach does on an old export, chains it from then on.
+        appwalk.write_transcript(out, "transcript")
+        self.assertIn("match", self.check(out, "transcript.csv")[1])
+
+    def test_an_earlier_export_with_an_export_check_still_verifies_after_attach(self):
+        # A 0.3.0 export that an earlier check-export wrote its files into, none of them chained.
+        out = self.old_export()
+        write(os.path.join(out, "export_check.csv"), b"export_line\n1\n")
+        write(os.path.join(out, "export_check.txt"), b"export check: PASS\n")
+        old_transcript = appwalk.sha256(read(os.path.join(out, "transcript.csv")))
+        self.assertTrue(all(ok for _, _, ok in appwalk.verify_export(out)))
+        self.another_profile(out)
+        z = os.path.join(tempfile.mkdtemp(), "a.txt")
+        self.addCleanup(shutil.rmtree, os.path.dirname(z))
+        write(z, b"x")
+        appwalk.attach_file(out, local_path=z)
+        self.assertTrue(all(ok for _, _, ok in appwalk.verify_export(out)), appwalk.verify_export(out))
+        found = next(d for d in self.written(out) if d.get("found_by"))
+        self.assertEqual({e["file"]: e["sha256"] for e in found["files"]}["transcript.csv"], old_transcript)
+        self.assertTrue({"export_check.csv", "export_check.txt"} <= {e["file"] for e in found["files"]})
+
+    def test_the_report_is_made_after_the_last_row(self):
+        import report_pdf
+        from unittest import mock
+        out = run(FakePhone(count=12))[0]
+        self.another_profile(out)
+        seen = []
+        last = lambda: self.rows(out)[-1]["row_hash"]
+        with mock.patch.object(report_pdf, "build", lambda export, *a, **k: seen.append(last())):
+            appwalk.main(["transcript", out])
+        self.assertEqual(seen, [last()])
+        self.assertEqual(self.written(out)[-1]["written_by"], "transcript")
+
+    def test_a_file_named_nowhere_in_a_chaining_export_fails(self):
+        out = run(FakePhone(count=12))[0]
+        write(os.path.join(out, "export_check.csv"), b"export_line\n")
+        self.assertFalse(self.check(out, "export_check.csv")[2])
+
+    def test_attach_writes_the_transcript_through_the_chain(self):
+        out = run(FakePhone(count=12))[0]
+        z = os.path.join(tempfile.mkdtemp(), "a.txt")
+        self.addCleanup(shutil.rmtree, os.path.dirname(z))
+        write(z, b"x")
+        self.another_profile(out)
+        appwalk.attach_file(out, local_path=z)
+        rows = self.rows(out)
+        self.assertEqual([r["action"] for r in rows[-2:]], ["file_attached", "files_written"])
+        self.assertEqual(json.loads(rows[-1]["detail"])["written_by"], "attach")
+        self.assertTrue(all(ok for _, _, ok in appwalk.verify_export(out)))
+
+
 def walk_row(line, role, text, direction="", rid="message_text", desc="", side=""):
     """A transcript line as transcript.build gives it, the fields check-export reads."""
     return {"item": "", "line": str(line), "role": role, "direction": direction, "text": text, "app_description": desc,
@@ -2356,8 +2497,23 @@ class ExportCheckTests(unittest.TestCase):
             self.assertIn(want, summary)
         for name in (check_export.CSV_NAME, check_export.TXT_NAME, check_export.FILE_CSV_NAME):
             self.assertTrue(os.path.exists(os.path.join(out, name)), name)
-        # Its files are in the export's main folder, so the export still checks.
+        # Its files are in the export's main folder and chained in a files_written row, so the export still checks.
         self.assertTrue(all(ok for _, _, ok in appwalk.verify_export(out)))
+        rows = [json.loads(x) for x in read(os.path.join(out, "actions.jsonl"), "r").splitlines() if x.strip()]
+        d = json.loads(rows[-1]["detail"])
+        self.assertEqual(d["written_by"], "check-export")
+        self.assertEqual(sorted(e["file"] for e in d["files"]),
+                         sorted((check_export.CSV_NAME, check_export.TXT_NAME, check_export.FILE_CSV_NAME)))
+        self.assertTrue(d["profile"]["sha256_lf"])
+        # A check that finds the file the same removes the counts on the file, and the chain says so.
+        on_disk = read(os.path.join(out, "transcript.csv"))
+        write(os.path.join(out, "transcript.csv"), check_export.csv_text(walk_of_the_chat(), transcript.COLUMNS).encode("utf-8"))
+        with mock.patch.object(transcript, "build", lambda export, folder=None: (walk_of_the_chat(), [], {})):
+            check_export.check(out, "Ana")
+        self.assertFalse(os.path.exists(os.path.join(out, check_export.FILE_CSV_NAME)))
+        rows = [json.loads(x) for x in read(os.path.join(out, "actions.jsonl"), "r").splitlines() if x.strip()]
+        self.assertEqual(json.loads(rows[-1]["detail"])["removed"], [check_export.FILE_CSV_NAME])
+        write(os.path.join(out, "transcript.csv"), on_disk)
         # A zip that no longer matches its chained row is not read.
         with open(os.path.join(out, "attachments", "Chat de WhatsApp con Grupo.zip"), "ab") as f:
             f.write(b"x")

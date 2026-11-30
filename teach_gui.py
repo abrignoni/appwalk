@@ -185,7 +185,8 @@ class TeachDialog:
         path = teach.save(self.profile)
         notes = []
         try:
-            _, notes = T.write(self.export)
+            import appwalk
+            _, notes, _ = appwalk.write_transcript(self.export, "profile editor")
         except Exception as e:  # noqa: BLE001 - say what failed; the profile is saved either way
             notes = [f"transcript not written: {type(e).__name__}: {e}"]
         report = "report.pdf made again"

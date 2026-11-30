@@ -29,9 +29,10 @@ wrote: attach writes transcript.csv again with the AppWalk that runs it.
 
 Times are not compared: the export gives "03:28" and a phone in 12 hours shows "3:28 a. m.", and a time
 is not needed to find a message. Read from Spanish (es-US) exports from Android only, the ones tried; any
-other format or language stops the check and says so. The result is kept out of the hash chain and the
-report, in export_check.csv and export_check.txt in the export's main folder (a file in attachments/
-would make verify fail).
+other format or language stops the check and says so. The result is in export_check.csv and
+export_check.txt in the export's main folder, not in attachments/ (verify fails a file there with no
+file_attached row). Once written, their SHA-256 goes into a files_written row at the end of the hash chain,
+as the transcript's does, and verify checks them against it. The report does not show them.
 """
 import csv
 import difflib
@@ -992,6 +993,8 @@ def check(export, me, *, owner_wrote_nothing=False, zip_name=None, chat=None, it
     as_text = [{k: "" if v is None else str(v) for k, v in r.items()} for r in built]
     result, counts = compare(lines, [r for r in as_text if r["item"] == item], me, ends)
     ok = passed(counts)
+    # Files of an earlier check, or a transcript, that no row has the hash of are chained before they are replaced.
+    appwalk.chain_as_found(export, "check-export")
     write_rows(os.path.join(export, CSV_NAME), result)
 
     profile = transcript.load_profile(package, profile_folder)
@@ -1049,4 +1052,8 @@ def check(export, me, *, owner_wrote_nothing=False, zip_name=None, chat=None, it
     out.append(f"export check: {'PASS' if ok else 'DIFFERENCES'}; each line in {CSV_NAME}")
     with open(os.path.join(export, TXT_NAME), "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")
+    # The latest row hash above is the one the check read; the row that chains these files comes after it.
+    appwalk.chain_written(export, (CSV_NAME, TXT_NAME, FILE_CSV_NAME), "check-export", removed=(FILE_CSV_NAME,),
+                          profile_folder=profile_folder)
+    appwalk.rebuild_report(export)
     return ok, out
