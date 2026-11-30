@@ -130,6 +130,11 @@ def input_refused_line(text):
     return next((x.strip() for x in (text or "").splitlines() if INPUT_REFUSED_MARK in x), None)
 
 
+# adb.exe is a console program. Started from the windowed AppWalk.exe (or pythonw), Windows gives each
+# call its own console window, which flashes up and takes the focus. CREATE_NO_WINDOW keeps them hidden.
+NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+
+
 class AdbDevice:
     def __init__(self, serial, adb=None):
         self.serial, self.adb_path = serial, adb or find_adb()
@@ -137,7 +142,7 @@ class AdbDevice:
         self.input_refused = None
 
     def adb(self, *args, timeout=60, stdin=None):
-        p = subprocess.run([self.adb_path, "-s", self.serial, *args], capture_output=True, timeout=timeout,
+        p = subprocess.run([self.adb_path, "-s", self.serial, *args], capture_output=True, timeout=timeout, **NO_WINDOW,
                            **({"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}))
         if p.returncode != 0:
             err = p.stderr.decode("utf-8", "replace") + "\n" + p.stdout.decode("utf-8", "replace")
@@ -2049,7 +2054,8 @@ def ask_examiner(allow_secret):
 def list_devices(adb=None):
     """[(serial, state, description)] as adb lists them."""
     adb = adb or find_adb()
-    p = subprocess.run([adb, "devices", "-l"], capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+    p = subprocess.run([adb, "devices", "-l"], capture_output=True, stdin=subprocess.DEVNULL, timeout=30,
+                       **NO_WINDOW)
     out = []
     for line in p.stdout.decode("utf-8", "replace").splitlines()[1:]:
         parts = line.split()
@@ -2068,7 +2074,8 @@ def device_facts(serial, adb=None):
               "dumpsys battery | grep -m1 level; date +%s%N")
     before = time.time()
     adb = adb or find_adb()
-    p = subprocess.run([adb, "-s", serial, "shell", script], capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+    p = subprocess.run([adb, "-s", serial, "shell", script], capture_output=True, stdin=subprocess.DEVNULL, timeout=30,
+                       **NO_WINDOW)
     after = time.time()
     lines = [x.strip() for x in p.stdout.decode("utf-8", "replace").splitlines()]
     lines += [""] * (8 - len(lines))
@@ -2084,7 +2091,8 @@ def device_facts(serial, adb=None):
 def app_in_front(serial, adb=None):
     """Package of the app in front on the phone, from the focused window, or None."""
     adb = adb or find_adb()
-    p = subprocess.run([adb, "-s", serial, "shell", "dumpsys", "window"], capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+    p = subprocess.run([adb, "-s", serial, "shell", "dumpsys", "window"], capture_output=True, stdin=subprocess.DEVNULL,
+                       timeout=30, **NO_WINDOW)
     m = re.search(r"mCurrentFocus=Window\{[^}]*\s([A-Za-z0-9_.]+)/", p.stdout.decode("utf-8", "replace"))
     return m.group(1) if m else None
 
