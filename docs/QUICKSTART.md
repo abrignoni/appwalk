@@ -227,6 +227,7 @@ python3 appwalk.py verify <export folder>
 
 It checks that the log file matches the manifest, that the hash chain is intact, that every
 screenshot and text file matches the hash in its log row, and that there is no file without a row.
+The transcript and the export check are checked against the row AppWalk added when it last wrote them.
 
 ## What it does not do
 
