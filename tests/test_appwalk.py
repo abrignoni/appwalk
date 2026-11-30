@@ -2525,6 +2525,8 @@ class ExportCheckTests(unittest.TestCase):
             # First the file as found, then the transcript written again, then the check's own files.
             self.assertEqual((found.get("found_by"), found.get("written_by")), ("check-export", None))
             self.assertEqual((found["files"][0]["file"], found["files"][0]["sha256"]), ("transcript.csv", before))
+            # The check's own new files are never taken for found ones (found testing the stacked change).
+            self.assertFalse({check_export.CSV_NAME, check_export.TXT_NAME} & {e["file"] for e in found["files"]})
             self.assertIn(before, "\n".join(lines))
             self.assertEqual(rewrite["written_by"], "check-export")
             self.assertEqual(sorted(e["file"] for e in checked["files"]), sorted((check_export.CSV_NAME, check_export.TXT_NAME)))

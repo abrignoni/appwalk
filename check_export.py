@@ -997,6 +997,31 @@ def check(export, me, *, owner_wrote_nothing=False, zip_name=None, chat=None, it
     ok = passed(counts)
     # Files of an earlier check, or a transcript, that no row has the hash of are chained before they are replaced.
     appwalk.chain_as_found(export, "check-export")
+    # walk_line numbers the transcript built above. So that it always points into the transcript.csv beside this
+    # result, a transcript.csv that differs, or is missing, is written again from the same code and profile. The
+    # file as found was chained above when no row had its hash, so the earlier version stays on record (#66).
+    # This comes before the check writes its own files, so writing the transcript cannot take them for found ones.
+    path = os.path.join(export, "transcript.csv")
+    if os.path.exists(os.path.join(export, FILE_CSV_NAME)):
+        # The counts on a transcript.csv that differed, written by check-export of AppWalk 0.3.0 and earlier.
+        os.remove(os.path.join(export, FILE_CSV_NAME))
+    on_disk = None
+    if os.path.exists(path):
+        with open(path, encoding="utf-8", newline="") as f:
+            on_disk = f.read()
+    if on_disk == csv_text(built, transcript.COLUMNS):
+        transcript_note = ("transcript.csv: the same text as the transcript this AppWalk builds now, so walk_line "
+                           "points into it. That says nothing about what the walk first wrote: attach writes transcript.csv again")
+    else:
+        if on_disk is not None:
+            r, e = appwalk.written_files(chain_rows(export))["transcript.csv"]
+            was = f"transcript.csv as found (SHA-256 {e['sha256']}, chained in seq {r['seq']})"
+        else:
+            was = "transcript.csv was not in the export"
+        appwalk.write_transcript(export, "check-export", profile_folder=profile_folder)
+        transcript_note = (f"{was} differs from the transcript this AppWalk builds now; transcript.csv and "
+                           "transcript.html are written again from it, so walk_line points into them"
+                           if on_disk is not None else f"{was}; it is written from the transcript this check used")
     write_rows(os.path.join(export, CSV_NAME), result)
 
     profile = transcript.load_profile(package, profile_folder)
@@ -1030,30 +1055,7 @@ def check(export, me, *, owner_wrote_nothing=False, zip_name=None, chat=None, it
                + (f", {links} link(s) sent alone" if links else "") + (f", {other} other attachment(s) not compared" if other else ""))
     out += [("ok      " if good else "WARNING ") + t for good, t in count_lines(counts)]
 
-    # walk_line numbers the transcript built above. So that it always points into the transcript.csv beside this
-    # result, a transcript.csv that differs, or is missing, is written again from the same code and profile. The
-    # file as found was chained above when no row had its hash, so the earlier version stays on record (#66).
-    path = os.path.join(export, "transcript.csv")
-    if os.path.exists(os.path.join(export, FILE_CSV_NAME)):
-        # The counts on a transcript.csv that differed, written by check-export of AppWalk 0.3.0 and earlier.
-        os.remove(os.path.join(export, FILE_CSV_NAME))
-    on_disk = None
-    if os.path.exists(path):
-        with open(path, encoding="utf-8", newline="") as f:
-            on_disk = f.read()
-    if on_disk == csv_text(built, transcript.COLUMNS):
-        out.append("transcript.csv: the same text as the transcript this AppWalk builds now, so walk_line points into "
-                   "it. That says nothing about what the walk first wrote: attach writes transcript.csv again")
-    else:
-        if on_disk is not None:
-            r, e = appwalk.written_files(chain_rows(export))["transcript.csv"]
-            was = f"transcript.csv as found (SHA-256 {e['sha256']}, chained in seq {r['seq']})"
-        else:
-            was = "transcript.csv was not in the export"
-        appwalk.write_transcript(export, "check-export", profile_folder=profile_folder)
-        out.append(f"{was} differs from the transcript this AppWalk builds now; transcript.csv and transcript.html "
-                   "are written again from it, so walk_line points into them"
-                   if on_disk is not None else f"{was}; it is written from the transcript this check used")
+    out.append(transcript_note)
     out.append(f"export check: {'PASS' if ok else 'DIFFERENCES'}; each line in {CSV_NAME}")
     with open(os.path.join(export, TXT_NAME), "w", encoding="utf-8") as f:
         f.write("\n".join(out) + "\n")
