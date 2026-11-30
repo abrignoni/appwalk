@@ -8,6 +8,7 @@ import re
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -2937,6 +2938,29 @@ class ExportCheckTests(unittest.TestCase):
         self.assertEqual(check_export.sha256_text(crlf), hashlib.sha256(b"a = 1\nb = 2\n").hexdigest())
         digest, _ = check_export.transcript_source()
         self.assertEqual(digest, hashlib.sha256(read(transcript.__file__).replace(b"\r\n", b"\n")).hexdigest())
+
+
+class NoConsoleWindowTests(unittest.TestCase):
+    """adb.exe is a console program, so on Windows each call from the windowed AppWalk.exe opened a console
+    window unless it was started with CREATE_NO_WINDOW (abrignoni/appwalk#67)."""
+
+    def test_every_process_appwalk_starts_gets_no_window(self):
+        import ast
+        with open(appwalk.__file__, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                 and isinstance(n.func.value, ast.Name) and n.func.value.id == "subprocess"
+                 and n.func.attr in ("run", "Popen", "call", "check_call", "check_output")]
+        self.assertGreaterEqual(len(calls), 4)
+        for c in calls:
+            spread = [k.value.id for k in c.keywords if k.arg is None and isinstance(k.value, ast.Name)]
+            self.assertIn("NO_WINDOW", spread, f"subprocess.{c.func.attr} at appwalk.py line {c.lineno}")
+
+    def test_the_flag_is_set_only_on_windows(self):
+        if sys.platform == "win32":
+            self.assertEqual(appwalk.NO_WINDOW, {"creationflags": subprocess.CREATE_NO_WINDOW})
+        else:
+            self.assertEqual(appwalk.NO_WINDOW, {})
 
 
 if __name__ == "__main__":
