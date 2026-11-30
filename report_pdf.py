@@ -181,6 +181,54 @@ def summary_lines(manifest, rows=None):
     return out
 
 
+def export_check_paras(export, rows, package, st):
+    """The export check as check-export summed it up in export_check.txt, shown only when the file is the one its
+    latest chained row holds (or, in an export of AppWalk 0.3.0 and earlier, which chained no such file, with that
+    said). A file that differs from its row is named, not shown, so the report never gives an altered summary."""
+    from reportlab.platypus import Paragraph, Spacer
+    import appwalk
+    import check_export
+    name = check_export.TXT_NAME
+    path = os.path.join(export, name)
+    latest = appwalk.written_files(rows)
+    row, entry = latest.get(name, (None, None))
+    out = []
+    if not os.path.exists(path) and entry is None:
+        if package == check_export.WHATSAPP:
+            out.append(Paragraph("Export check", st["h"]))
+            out.append(Paragraph(esc("No export check in this export. check-export compares the walk with WhatsApp's "
+                                     "own Export chat of the same chat, once that is attached to the export."), st["p"]))
+        return out
+    out.append(Paragraph("Export check", st["h"]))
+    if not os.path.exists(path):
+        out.append(Paragraph(esc(f"PROBLEM · {name} is missing (chained in seq {row['seq']}), so its summary is not "
+                                 "shown."), st["p"]))
+        return out
+    data = appwalk.read_bytes(path)
+    if entry is not None and appwalk.sha256(data) == entry["sha256"]:
+        d = json.loads(row["detail"])
+        who = (f"written by {d['written_by']}, AppWalk {d.get('appwalk_version')}" if d.get("written_by")
+               else f"found by {d.get('found_by')}, AppWalk {d.get('found_with_version')}; what wrote it is not recorded")
+        how = f"Its SHA-256 matches its latest chained row (seq {row['seq']}, {when(row)}), {who}."
+    elif not latest:
+        how = "No row holds its SHA-256: AppWalk 0.3.0 and earlier did not chain it, so nothing shows it is unchanged."
+    else:
+        why = "differs from its latest chained row" if entry is not None else "has no chained row"
+        out.append(Paragraph(esc(f"PROBLEM · {name} {why}" + (f" (seq {row['seq']})" if row else "")
+                                 + ", so its summary is not shown. See the checks below."), st["p"]))
+        return out
+    out.append(Paragraph(esc("check-export compared the walk with WhatsApp's own Export chat attached to this export. "
+                             f"Its summary follows, line for line as it wrote it in {name}. {how} Each compared line is "
+                             f"in {check_export.CSV_NAME}. The latest row hash in it is the one the check read: the row "
+                             "that chains the check's files came after it."), st["small"]))
+    out.append(Spacer(1, 4))
+    for line in data.decode("utf-8").splitlines():
+        if line.strip():
+            out.append(Paragraph(esc(line), st["p"]))
+    out.append(Spacer(1, 6))
+    return out
+
+
 def build(export, out_name="report.pdf"):
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
@@ -437,8 +485,10 @@ def build(export, out_name="report.pdf"):
         story.append(Paragraph("Lines whose screenshot is not in the export", st["h"]))
         story += [line_para(r) for r in left]
 
-    # Checks
     story.append(PageBreak())
+    story += export_check_paras(export, rows, app["package"], st)
+
+    # Checks
     story.append(Paragraph("Checks", st["h"]))
     for name, result, ok in appwalk.verify_export(export):
         story.append(Paragraph(f"{'ok' if ok else 'PROBLEM'} · {esc(name)}: {esc(result)}", st["p"]))

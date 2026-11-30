@@ -2617,6 +2617,49 @@ class ExportCheckTests(unittest.TestCase):
             check_export.check(out, "Ana")
         self.assertIn("does not match the SHA-256", str(e.exception))
 
+    def test_the_report_shows_the_check_summary_only_as_chained(self):
+        import check_export
+        try:
+            import report_pdf
+            from reportlab.lib.styles import ParagraphStyle
+        except ImportError:
+            self.skipTest("needs report_pdf")
+        st = {k: ParagraphStyle(k) for k in ("h", "p", "small")}
+
+        def shown(out, rows=None, package="com.whatsapp"):
+            rows = rows if rows is not None else check_export.chain_rows(out)
+            return "\n".join(p.getPlainText() for p in report_pdf.export_check_paras(out, rows, package, st)
+                             if hasattr(p, "getPlainText"))
+        out = self.export_with_chat()
+        self.assertIn("No export check in this export", shown(out))
+        self.assertEqual(shown(out, package="com.example"), "", "only WhatsApp exports can have one")
+        with fake_transcript(walk_of_the_chat()):
+            ok, lines = check_export.check(out, "Ana")
+        self.assertTrue(ok, lines)
+        said = shown(out)
+        for want in ("export check: PASS", "Chat de WhatsApp con Grupo.zip, sha256", "texts: 3 in the export, 3 found",
+                     "matches its latest chained row", "written by check-export, AppWalk " + appwalk.VERSION):
+            self.assertIn(want, said)
+        # Checks: verify names the writer, its version and when.
+        verified = {n: r for n, r, _ in appwalk.verify_export(out)}
+        self.assertRegex(verified[check_export.TXT_NAME],
+                         r"written by check-export, AppWalk [^,]+, \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC")
+        # A summary edited after the check is named, never shown.
+        path = os.path.join(out, check_export.TXT_NAME)
+        good = read(path)
+        write(path, good.replace(b"PASS", b"PASS!"))
+        said = shown(out)
+        self.assertIn("PROBLEM", said)
+        self.assertIn("differs from its latest chained row", said)
+        self.assertNotIn("export check: PASS", said)
+        os.remove(path)
+        self.assertIn("is missing", shown(out))
+        # An export of AppWalk 0.3.0 and earlier chained no such file: shown, and said so.
+        write(path, good)
+        said = shown(out, [r for r in check_export.chain_rows(out) if r["action"] != "files_written"])
+        self.assertIn("export check: PASS", said)
+        self.assertIn("did not chain it", said)
+
     def test_a_call_is_an_empty_message_in_the_export_and_a_call_line_in_the_walk(self):
         # As the Samsung SM-G990E exported a voice call it made and a video call it missed (21 November 2026).
         import check_export

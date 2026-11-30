@@ -2152,7 +2152,9 @@ def verify_export(folder):
             else:
                 good = sha256(read_bytes(p)) == e["sha256"]
                 d = json.loads(r["detail"])
-                how = f"written by {d['written_by']}" if d.get("written_by") else f"as found by {d.get('found_by')}"
+                how = (f"written by {d['written_by']}, AppWalk {d.get('appwalk_version')}" if d.get("written_by")
+                       else f"as found by {d.get('found_by')}, AppWalk {d.get('found_with_version')}")
+                how += ", " + datetime.fromtimestamp(r["utc_ms"] / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
                 res.append((name, f"{'match' if good else 'MISMATCH'} with its latest chained row (seq {r['seq']}, {how})", good))
         elif here:
             # Exports of AppWalk 0.3.0 and earlier chained none of these files; that is how they were written.
