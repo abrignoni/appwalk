@@ -169,6 +169,20 @@ def frame_lines(tree_path, package, profile=None):
     for x in out:
         x["sliver"] = x["bounds"][3] - x["bounds"][1] < 4
         x["list_width"] = cb[2] - cb[0] if cb else 0
+    # The time a bubble shows, for the other lines in it, where the profile says the time follows the message.
+    # In WhatsApp it is a line of its own (time_ids) inside the bubble, below the text or picture: on 8 walks
+    # on a Samsung SM-G990E and a moto g47 (14 November 2026), 144 of 157 message bubbles held exactly one
+    # and the rest none (cut off the screenshot), always level with or below the message, never two. A line
+    # whose bubble shows no time here, or that is in no bubble (14 of 58 pictures and voice notes), gets none.
+    if (profile or {}).get("time_follows_message") is True:
+        times = {}
+        for x in out:
+            if x.get("bubble") and short_id(x["rid"]) in profile.get("time_ids", []):
+                times.setdefault(x["bubble"], []).append(x["text"])
+        for x in out:
+            shown = times.get(x.get("bubble")) if x.get("bubble") else None
+            if shown and len(shown) == 1 and short_id(x["rid"]) not in profile.get("time_ids", []):
+                x["bubble_time"] = shown[0]
     # A profile can name the shape of a line that holds a message with more around it. Messenger 2026-11
     # (Galaxy A16 5G and moto g play, 15 November 2026) puts each message in one view with no id, whose text
     # is "<first name>, <message>, double tap to see sent/receive date and time, double tap and hold to react
@@ -598,6 +612,18 @@ def picture_overlap(prev_png, cur_png, list_bounds, reveal):
     return (hh - best[1]) * scale
 
 
+def shown_time(line, role, last_time, profile):
+    """The time the app showed with a line, as text, as shown: the time line before a message where the profile
+    says the time comes first (time_follows_message false), or the time in the line's own bubble on the screenshot
+    it was first seen on where it says the time follows (true). It has no date: that is a separator line above."""
+    follows = (profile or {}).get("time_follows_message")
+    if follows is False and role == "message":
+        return last_time
+    if follows is True and role in ("message", "described"):
+        return line.get("bubble_time", "")
+    return ""
+
+
 def build(export, profile_folder=None):
     """Returns (rows, notes). Rows are dicts with COLUMNS as keys."""
     with open(os.path.join(export, "manifest.json"), encoding="utf-8") as f:
@@ -700,7 +726,7 @@ def build(export, profile_folder=None):
                 last_time = x["text"]
             rows.append({"item": w["item"] or "", "line": i, "role": role, "direction": direction, "direction_basis": basis,
                          "side": x["side"], "text": x["text"], "app_description": x["desc"],
-                         "shown_time": last_time if role == "message" and profile and profile.get("time_follows_message") is False else "",
+                         "shown_time": shown_time(x, role, last_time, profile),
                          "first_seen_step": x["step"], "screenshot": x["png"], "resource_id": x["rid"],
                          "bounds_on_that_screenshot": "[%d,%d][%d,%d]" % x["bounds"],
                          "joined_to_previous_frame": "" if x["joined"] is None else (

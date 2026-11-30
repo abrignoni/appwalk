@@ -326,7 +326,12 @@ tree and added file. It does not cover the report, the transcript files, `action
 
 `transcript.html` and `transcript.csv` hold the same text, one line per row, with the screenshot each
 line was first seen on, where it sat, the app's own description of it, its view id, and how it was
-joined to the screenshot before:
+joined to the screenshot before. `shown_time` in `transcript.csv` is the time the app showed with a
+message or picture, as text, as shown ("3:22 a. m."), for apps whose profile says where it sits
+(`time_follows_message`, below). It has no date: the date is a separator line above, such as "Ayer".
+On a WhatsApp walk on a Samsung SM-G990E (14 November 2026), each of the 23 times filled agreed, to
+the minute, with the time the chat's own Export chat gives the same message. The column says how
+each line joined the screenshot before:
 
 - **yes**: two lines of text or more on both screenshots moved together (section 13, step 4).
 - **by the screenshots**: they shared less text than that, and the pictures themselves showed that
@@ -1022,6 +1027,7 @@ own. Teaching writes the same format. What a profile can say:
 | `message_ids` | the view ids of message text |
 | `message_parent_ids` | message text with no view id of its own, known by its parent's id |
 | `time_ids` | the view ids of times |
+| `time_follows_message` | fills `shown_time` in `transcript.csv`. `true`: each message and picture takes the time inside its own bubble (`bubble_ids`) on the screenshot it was first seen on, and none when that screenshot does not show one or the line is in no bubble (WhatsApp). `false`: each message takes the last time line above it. Not set: `shown_time` stays empty |
 | `ignore_ids`, `ignore_text_prefixes` | lines to leave out, by view id or by how their text starts |
 | `author_ids` | the view id of who wrote the lines after it, shown in bold |
 | `described_ids` | views with no text whose description goes into the transcript in square brackets |
