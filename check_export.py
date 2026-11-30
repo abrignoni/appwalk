@@ -993,6 +993,8 @@ def check(export, me, *, owner_wrote_nothing=False, zip_name=None, chat=None, it
     as_text = [{k: "" if v is None else str(v) for k, v in r.items()} for r in built]
     result, counts = compare(lines, [r for r in as_text if r["item"] == item], me, ends)
     ok = passed(counts)
+    # Files of an earlier check, or a transcript, that no row has the hash of are chained before they are replaced.
+    appwalk.chain_as_found(export, "check-export")
     write_rows(os.path.join(export, CSV_NAME), result)
 
     profile = transcript.load_profile(package, profile_folder)
@@ -1053,4 +1055,5 @@ def check(export, me, *, owner_wrote_nothing=False, zip_name=None, chat=None, it
     # The latest row hash above is the one the check read; the row that chains these files comes after it.
     appwalk.chain_written(export, (CSV_NAME, TXT_NAME, FILE_CSV_NAME), "check-export", removed=(FILE_CSV_NAME,),
                           profile_folder=profile_folder)
+    appwalk.rebuild_report(export)
     return ok, out
