@@ -325,7 +325,11 @@ seen on it. A photo is therefore on the same page as the line that names it.
   follow its text, three to a row.
 - A screenshot that came back the same as the one before it is printed once, with both S-numbers.
 
-The report ends with the export check and what the report does not show. Its own SHA-256 is in
+The report ends with the export check of a WhatsApp export (section 11), the checks `verify` makes,
+and what the report does not show. The export check is the summary in `export_check.txt`, line for
+line, shown only when the file matches its latest chained row; a summary that differs, or is
+missing, is named and not shown. In the checks, each transcript and export check file gives what
+wrote it, the AppWalk version and when. Its own SHA-256 is in
 `report.pdf.sha256` beside it. The report is not in the export's hash chain. The latest row hash, on
 every page, covers every row of the log and, through the hashes in those rows, every screenshot, view
 tree and added file, and the transcript files and export check as AppWalk last wrote them. It does
@@ -465,7 +469,7 @@ reaching an end of the list (`--stop-at`, a cap), the export's lines past the fi
 there are "not walked", not "missing". Times are not compared.
 
 Each line goes in `export_check.csv` and the summary in `export_check.txt`, in the export's main
-folder, not in the report. Once they are written, a `files_written` row at the end of the chain holds
+folder. The report shows the summary, not each line. Once they are written, a `files_written` row at the end of the chain holds
 their SHA-256, so `verify` checks them; the latest row hash in the summary is the one before that row. The summary gives AppWalk's version, the SHA-256 of
 `transcript.py` and of the profile, where the profile came from, the zip's SHA-256 and the latest row
 hash, because the result depends on the code and the profile, and a taught profile is outside the
