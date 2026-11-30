@@ -2,6 +2,7 @@
 
 No adb and no device are used. Every text here is fictional.
 """
+import csv
 import io
 import json
 import re
@@ -2323,6 +2324,29 @@ class WrittenFilesChainTests(unittest.TestCase):
         self.assertTrue(all(ok for _, _, ok in appwalk.verify_export(out)))
 
 
+def manifest_of(export):
+    with open(os.path.join(export, "manifest.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def fake_transcript(rows):
+    """transcript.build gives these rows, and transcript.write writes them, as the CSV the real one writes."""
+    from unittest import mock
+    import contextlib
+
+    def write(export, folder=None):
+        import check_export
+        with open(os.path.join(export, "transcript.csv"), "w", newline="", encoding="utf-8") as f:
+            f.write(check_export.csv_text(rows, transcript.COLUMNS))
+        with open(os.path.join(export, "transcript.html"), "w", encoding="utf-8") as f:
+            f.write("<p>fake</p>")
+        return rows, []
+    stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch.object(transcript, "build", lambda export, folder=None: (rows, [], manifest_of(export))))
+    stack.enter_context(mock.patch.object(transcript, "write", write))
+    return stack
+
+
 def walk_row(line, role, text, direction="", rid="message_text", desc="", side=""):
     """A transcript line as transcript.build gives it, the fields check-export reads."""
     return {"item": "", "line": str(line), "role": role, "direction": direction, "text": text, "app_description": desc,
@@ -2478,41 +2502,62 @@ class ExportCheckTests(unittest.TestCase):
         import check_export
         from unittest import mock
         out = self.export_with_chat()
-        with mock.patch.object(transcript, "build", lambda export, folder=None: (walk_of_the_chat(), [], {})):
+        # A transcript.csv that no row has the hash of, as an earlier AppWalk left it.
+        write(os.path.join(out, "transcript.csv"), b"line,role,text\n1,message,as an earlier AppWalk wrote it\n")
+        before = appwalk.sha256(read(os.path.join(out, "transcript.csv")))
+        # A leftover of a check by AppWalk 0.3.0: the counts on a transcript.csv that differed.
+        write(os.path.join(out, check_export.FILE_CSV_NAME), b"export_line,result\n2,missing\n")
+        with fake_transcript(walk_of_the_chat()):
             with self.assertRaises(check_export.CheckStopped) as e:
                 check_export.check(out, "Carla")
             self.assertIn("Ana, Beto", str(e.exception))
+            self.assertEqual(appwalk.sha256(read(os.path.join(out, "transcript.csv"))), before, "a stopped check writes nothing")
             # The owner wrote nothing: every message is received, so Ana's are in the wrong direction.
             ok, lines = check_export.check(out, "Carla", owner_wrote_nothing=True)
             self.assertFalse(ok)
+            # The transcript.csv on disk was the fake phone's, not the one numbered: it is written again (#66).
+            self.assertTrue(any("differs from the transcript this AppWalk builds now" in x for x in lines), lines)
+            self.assertEqual(read(os.path.join(out, "transcript.csv")),
+                             check_export.csv_text(walk_of_the_chat(), transcript.COLUMNS).encode("utf-8"))
+            self.assertFalse(os.path.exists(os.path.join(out, check_export.FILE_CSV_NAME)))
+            rows = [json.loads(x) for x in read(os.path.join(out, "actions.jsonl"), "r").splitlines() if x.strip()]
+            found, rewrite, checked = [json.loads(r["detail"]) for r in rows[-3:]]
+            # First the file as found, then the transcript written again, then the check's own files.
+            self.assertEqual((found.get("found_by"), found.get("written_by")), ("check-export", None))
+            self.assertEqual((found["files"][0]["file"], found["files"][0]["sha256"]), ("transcript.csv", before))
+            self.assertIn(before, "\n".join(lines))
+            self.assertEqual(rewrite["written_by"], "check-export")
+            self.assertEqual(sorted(e["file"] for e in checked["files"]), sorted((check_export.CSV_NAME, check_export.TXT_NAME)))
+            self.assertTrue(checked["profile"]["sha256_lf"])
+            # Every walk_line points into the transcript.csv beside it, at the line with the same text.
+            on_file = {r["line"]: r for r in csv.DictReader(open(os.path.join(out, "transcript.csv"), encoding="utf-8"))}
+            pointed = [r for r in csv.DictReader(open(os.path.join(out, check_export.CSV_NAME), encoding="utf-8"))
+                       if r["walk_line"] and r["kind"] == "text" and r["result"] == check_export.FOUND]
+            self.assertTrue(pointed)
+            for r in pointed:
+                # The export writes a message's line breaks as spaces.
+                self.assertEqual(" ".join(on_file[r["walk_line"]]["text"].split()), " ".join(r["text"].split()))
+            n = len(rows)
             ok, lines = check_export.check(out, "Ana")
-        # The transcript.csv on disk is the fake phone's, not this one: it is said, and its counts given too.
-        self.assertTrue(any("DIFFERS" in x for x in lines), lines)
-        self.assertFalse(ok)
-        self.assertTrue(lines[-1].startswith("export check: DIFFERENCES"))
+        self.assertTrue(any("the same text as the transcript this AppWalk builds now" in x for x in lines), lines)
+        rows = [json.loads(x) for x in read(os.path.join(out, "actions.jsonl"), "r").splitlines() if x.strip()]
+        self.assertEqual(len(rows), n + 1, "the same transcript is not chained again; the new check's files are")
+        self.assertTrue(ok, lines)
+        self.assertTrue(lines[-1].startswith("export check: PASS"))
         summary = "\n".join(lines)
         for want in ("transcript.py sha256", "profile com.whatsapp.json", "Chat de WhatsApp con Grupo.zip, sha256",
                      "latest row hash", "texts: 3 in the export, 3 found (3 with the direction the export gives)"):
             self.assertIn(want, summary)
-        for name in (check_export.CSV_NAME, check_export.TXT_NAME, check_export.FILE_CSV_NAME):
-            self.assertTrue(os.path.exists(os.path.join(out, name)), name)
         # Its files are in the export's main folder and chained in a files_written row, so the export still checks.
         self.assertTrue(all(ok for _, _, ok in appwalk.verify_export(out)))
-        rows = [json.loads(x) for x in read(os.path.join(out, "actions.jsonl"), "r").splitlines() if x.strip()]
-        d = json.loads(rows[-1]["detail"])
-        self.assertEqual(d["written_by"], "check-export")
-        self.assertEqual(sorted(e["file"] for e in d["files"]),
-                         sorted((check_export.CSV_NAME, check_export.TXT_NAME, check_export.FILE_CSV_NAME)))
-        self.assertTrue(d["profile"]["sha256_lf"])
-        # A check that finds the file the same removes the counts on the file, and the chain says so.
-        on_disk = read(os.path.join(out, "transcript.csv"))
-        write(os.path.join(out, "transcript.csv"), check_export.csv_text(walk_of_the_chat(), transcript.COLUMNS).encode("utf-8"))
-        with mock.patch.object(transcript, "build", lambda export, folder=None: (walk_of_the_chat(), [], {})):
+        # A counts file a chaining check had written and a later one removed: the chain says it was removed.
+        write(os.path.join(out, check_export.FILE_CSV_NAME), b"export_line,result\n")
+        appwalk.chain_written(out, (check_export.FILE_CSV_NAME,), "check-export")
+        with fake_transcript(walk_of_the_chat()):
             check_export.check(out, "Ana")
-        self.assertFalse(os.path.exists(os.path.join(out, check_export.FILE_CSV_NAME)))
         rows = [json.loads(x) for x in read(os.path.join(out, "actions.jsonl"), "r").splitlines() if x.strip()]
         self.assertEqual(json.loads(rows[-1]["detail"])["removed"], [check_export.FILE_CSV_NAME])
-        write(os.path.join(out, "transcript.csv"), on_disk)
+        self.assertTrue(all(ok for _, _, ok in appwalk.verify_export(out)))
         # A zip that no longer matches its chained row is not read.
         with open(os.path.join(out, "attachments", "Chat de WhatsApp con Grupo.zip"), "ab") as f:
             f.write(b"x")
@@ -2665,7 +2710,7 @@ class ExportCheckTests(unittest.TestCase):
             self.assertNotIn(check_export.NOT_WALKED, [r["result"] for r in rows])
         # End to end: a walk whose transcript is empty is still checked as the item the log walked.
         out = self.export_with_chat()
-        with mock.patch.object(transcript, "build", lambda export, folder=None: ([], [], {})):
+        with mock.patch.object(transcript, "build", lambda export, folder=None: ([], [], manifest_of(export))):
             ok, lines = check_export.check(out, "Ana")
         self.assertFalse(ok)
 
@@ -2930,7 +2975,7 @@ class ExportCheckTests(unittest.TestCase):
         walk = [walk_row(1, "other", "Llamada", rid="call_log_title", side="right"),
                 walk_row(2, "described", "Agrandar foto", "sent", rid="image"),
                 walk_row(3, "described", "Agrandar foto", "sent", rid="image")]
-        with mock.patch.object(transcript, "build", lambda export, folder=None: ([{c: r.get(c, "") for c in transcript.COLUMNS} for r in walk], [], {})):
+        with mock.patch.object(transcript, "build", lambda export, folder=None: ([{c: r.get(c, "") for c in transcript.COLUMNS} for r in walk], [], manifest_of(export))):
             ok, lines = check_export.check(out, "Ana")
         summary = "\n".join(lines)
         self.assertIn("3 messages in the export, 1 system line(s), 1 call(s) written like an album's first line", summary)
@@ -3074,7 +3119,7 @@ class ExportCheckTests(unittest.TestCase):
         # The counts on the file left by an earlier check, when it differed, go (found testing, last round).
         with open(os.path.join(out, check_export.FILE_CSV_NAME), "w", encoding="utf-8") as f:
             f.write("export_line,result\n2,missing\n")
-        with mock.patch.object(transcript, "build", lambda export, folder=None: (built, [], {})):
+        with mock.patch.object(transcript, "build", lambda export, folder=None: (built, [], manifest_of(export))):
             ok, lines = check_export.check(out, "Ana")
         self.assertTrue(ok, lines)
         self.assertTrue(any("says nothing about what the walk first wrote" in x for x in lines))
