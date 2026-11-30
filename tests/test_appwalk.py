@@ -2120,6 +2120,55 @@ class PictureOverlapTests(unittest.TestCase):
         self.assertIsNone(transcript.picture_overlap(old, new, (0, 0, 400, 1000), "above"))
 
 
+class WhatsAppShownTimeTests(unittest.TestCase):
+    """WhatsApp shows a message's time as a line of its own (id "date") inside the bubble (main_layout), below the
+    text or picture. Measured on 8 walks on a Samsung SM-G990E and a moto g47, 14 November 2026 (#65)."""
+
+    def frame(self, profile):
+        def node(rid, bounds, desc="", text="", inner=""):
+            return (f'<node class="android.view.View" package="com.whatsapp" resource-id="com.whatsapp:id/{rid}" '
+                    f'text="{text}" content-desc="{desc}" bounds="{bounds}">{inner}</node>')
+        received = node("main_layout", "[51,300][700,460]", inner=node("message_text", "[63,310][600,400]", text="hola")
+                        + node("date", "[520,410][690,450]", text="3:22 a. m."))
+        # A photo with a caption: one bubble, one time, for both lines.
+        photo = node("main_layout", "[380,500][1029,1200]", inner=node("image", "[390,510][1017,1050]", desc="Foto")
+                     + node("caption", "[390,1060][900,1140]", text="la foto") + node("date", "[850,1150][1017,1190]", text="3:25 a. m."))
+        # A bubble cut by the list's bottom edge: its time is not on this screenshot.
+        cut = node("main_layout", "[51,1900][700,2203]", inner=node("message_text", "[63,1910][600,2190]", text="sin hora"))
+        # A voice note in no bubble, with a time next to it: not paired, as on 14 of 58 such lines on the phones.
+        voice = node("audio_seekbar", "[63,1300][600,1400]", desc="Mensaje de voz") + node("date", "[620,1350][700,1390]", text="3:30 a. m.")
+        tree = os.path.join(tempfile.mkdtemp(), "t.xml")
+        self.addCleanup(shutil.rmtree, os.path.dirname(tree))
+        write(tree, ('<?xml version="1.0"?><hierarchy><node class="androidx.recyclerview.widget.RecyclerView" '
+                     'package="com.whatsapp" resource-id="com.whatsapp:id/list" scrollable="true" bounds="[0,267][1080,2203]" '
+                     'text="" content-desc="">' + received + photo + voice + cut + "</node></hierarchy>").encode("utf-8"))
+        out = {}
+        for x in transcript.frame_lines(tree, "com.whatsapp", profile):
+            role = transcript.classify(x, profile)[0]
+            out[x["text"]] = (role, transcript.shown_time(x, role, "", profile))
+        return out
+
+    def profile(self):
+        return transcript.load_profile("com.whatsapp", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "profiles"))
+
+    def test_each_line_gets_the_time_in_its_own_bubble(self):
+        prof = self.profile()
+        self.assertIs(prof.get("time_follows_message"), True)
+        got = self.frame(prof)
+        self.assertEqual(got["hola"], ("message", "3:22 a. m."))
+        self.assertEqual(got["Foto"], ("described", "3:25 a. m."))
+        self.assertEqual(got["la foto"], ("message", "3:25 a. m."))
+        self.assertEqual(got["sin hora"], ("message", ""), "its time is off the screenshot")
+        self.assertEqual(got["Mensaje de voz"], ("described", ""), "a line in no bubble is given no time")
+        self.assertEqual(got["3:22 a. m."], ("time", ""), "a time is not given a time")
+
+    def test_no_time_without_the_profile_saying_it_follows(self):
+        prof = dict(self.profile())
+        prof.pop("time_follows_message")
+        self.assertEqual({t for t, (_, shown) in self.frame(prof).items() if shown}, set())
+
+
+
 class WhatsAppThumbTests(unittest.TestCase):
     """WhatsApp 2.26.45.99 (Samsung SM-G990E and Xiaomi 22101316G, 21 and 22 November 2026) draws a video and each
     photo of an album as a view "thumb" with a description, inside views with none; a shared location's map is a
