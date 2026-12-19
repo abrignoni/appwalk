@@ -17,7 +17,8 @@ A build counts only when the built programs pass these checks, run from the buil
 
 The pack is a .zip on macOS (made with ditto, which keeps the app's links) and Windows, and a .tar.gz
 on Linux (which keeps the programs executable), named appwalk-<version>-<system>-<arch>. adb is not
-in it: the Android SDK licence (clause 3.4) does not allow passing it on. The builds are not signed.
+in it: the Android SDK licence (clause 3.4) does not allow passing it on. The builds are not signed here;
+the release workflow signs the Windows programs afterwards.
 Exit status 0 only when every step passed.
 """
 import argparse
@@ -42,10 +43,11 @@ NOTE = """AppWalk {version} for {system} ({arch})
 AppWalk      the window. Open it to document an app on a connected Android phone.
 appwalk-cli  the same from the command line: appwalk-cli --help
 
-NOT SIGNED. These builds are not code-signed yet.
+Code signing: the Windows programs of a release are signed as Alexis Brignoni. The macOS and Linux
+builds are not signed yet.
 - macOS blocks an unsigned app the first time: open it, then allow it in System Settings, Privacy &
   Security ("Open Anyway").
-- Windows SmartScreen may warn about an unknown publisher: More info, Run anyway.
+- Windows SmartScreen may still ask once: More info, Run anyway.
 
 adb is NOT included (the Android SDK licence does not allow passing it on). Install Android's
 SDK Platform-Tools once: https://developer.android.com/tools/releases/platform-tools
