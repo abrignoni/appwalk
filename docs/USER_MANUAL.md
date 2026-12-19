@@ -88,9 +88,10 @@ Linux, each for ARM64 and x64, with Python and everything else inside. Each pack
 notices. Each build was checked by running it before it was attached: the window opened and reported
 what it loaded, and the command line checked and reported on a made-up export.
 
-- The builds are not signed yet. macOS blocks an unsigned app the first time: open it, then allow it
-  in **System Settings**, **Privacy & Security**, **Open Anyway**. Windows SmartScreen may warn about
-  an unknown publisher: **More info**, **Run anyway**.
+- The Windows programs are code signed as Alexis Brignoni (earlier releases are not). Windows
+  SmartScreen may still ask once: **More info**, **Run anyway**.
+- The macOS and Linux builds are not signed yet. macOS blocks an unsigned app the first time: open
+  it, then allow it in **System Settings**, **Privacy & Security**, **Open Anyway**.
 - adb is not inside: Android's licence for its SDK does not allow passing it on. Install Android's
   SDK Platform-Tools once, as below.
 

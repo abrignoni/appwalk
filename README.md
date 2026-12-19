@@ -22,7 +22,8 @@ mode, and take your extraction first if you plan one.
 ## Get it
 
 Download a build for macOS, Windows or Linux from
-[Releases](https://github.com/abrignoni/appwalk/releases). The builds are not signed yet; the
+[Releases](https://github.com/abrignoni/appwalk/releases). The Windows programs are code signed as
+Alexis Brignoni (earlier releases are not); the macOS and Linux builds are not signed yet. The
 README.txt inside each one says how to open it. AppWalk also needs adb: install Android's
 [SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) once.
 
